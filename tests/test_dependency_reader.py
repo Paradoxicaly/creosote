@@ -2,6 +2,7 @@ import re
 from pathlib import Path
 
 import pytest
+from loguru import logger
 
 from creosote.models import DepName
 from creosote.parsers import DependencyReader, get_dotted
@@ -62,6 +63,7 @@ def test_read_toml_pep621(
         ),
         (
             ["dependency-groups.typing-test"],
+            # BUG: want coverage, mypy, pytest, types-requests, useful-types
             ["useful-types"],
         ),
     ],
@@ -76,6 +78,68 @@ def test_read_toml_pep735(
     )
     dependencies = reader.read()
     assert dependencies == expected_dependencies
+
+
+@pytest.mark.parametrize(
+    ["contents", "want"],
+    [
+        pytest.param(
+            "dev = ['a', {include-group = 'test'}]\n"
+            + "test = ['b', {include-group = 'lint'}]\n"
+            + "lint = ['c']\n",
+            # BUG: want (["a", "b", "c"], [])
+            (["a"], []),
+            id="nested includes",
+        ),
+        pytest.param(
+            "dev = ['a', {include-group = 'Test_Group'}]\ntest-group = ['b']\n",
+            # BUG: want (["a", "b"], [])
+            (["a"], []),
+            id="include with unnormalized name",
+        ),
+        pytest.param(
+            "dev = ['a', {include-group = 'missing'}, {include-group = 'test'}]\n"
+            + "test = ['b']\n",
+            # BUG: want (["a", "b"], [
+            #     "Ignoring include of missing dependency group 'missing' in 'dev'"
+            # ])
+            (["a"], []),
+            id="missing include",
+        ),
+        pytest.param(
+            "dev = ['a', {include-group = 'test'}]\n"
+            + "test = ['b', {include-group = 'dev'}]\n",
+            # BUG: want (["a"], [
+            #     "Ignoring includes of dependency group 'dev': Cyclic dependency "
+            #     "group include while resolving dev: dev -> test, test -> dev"
+            # ])
+            (["a"], []),
+            id="cyclic include",
+        ),
+    ],
+)
+def test_read_toml_pep735_includes(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    contents: str,
+    want: tuple[list[str], list[str]],
+) -> None:
+    # arrange
+    logger.remove()
+    _ = logger.add(caplog.handler, level="WARNING", format="{message}")
+    deps_file = tmp_path / "pyproject.toml"
+    _ = deps_file.write_text("[dependency-groups]\n" + contents)
+    reader = DependencyReader(
+        deps_file=str(deps_file),
+        sections=["dependency-groups.dev"],
+        exclude_deps=[],
+    )
+
+    # act
+    dependencies = reader.read()
+
+    # assert
+    assert (dependencies, caplog.messages) == want
 
 
 @pytest.mark.parametrize(
