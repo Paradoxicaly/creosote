@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import TypeGuard, cast
 
 from loguru import logger
+from packaging.dependency_groups import DependencyGroupResolver
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 from pip_requirements_parser import (  # pyright: ignore[reportMissingTypeStubs]
     RequirementsFile,
 )
@@ -253,6 +255,41 @@ class DependencyReader:
 
         return self.get_deps_from_dep_strings(dep_strings)
 
+    def get_deps_from_pep735_group(
+        self, dependency_groups: PEP735Type2, group: GroupName
+    ) -> list[PackageName]:
+        """Get dependency names from a PEP 735 group and the groups it includes.
+
+        A missing included group is skipped. Any other error in resolving
+        includes skips all of the group's includes. Both log a warning.
+        """
+        known = {canonicalize_name(name) for name in dependency_groups}
+        groups: PEP735Type2 = {}
+        for name, items in dependency_groups.items():
+            if not isinstance(items, list):  # pyright: ignore[reportUnnecessaryIsInstance]
+                groups[name] = items
+                continue
+            groups[name] = []
+            for item in items:
+                include = item.get("include-group") if isinstance(item, dict) else None
+                if isinstance(include, str) and canonicalize_name(include) not in known:
+                    logger.warning(
+                        f"Ignoring include of missing dependency group '{include}' "
+                        + f"in '{name}'"
+                    )
+                    continue
+                groups[name].append(item)
+
+        try:
+            requirements = DependencyGroupResolver(groups).resolve(group)
+        except ExceptionGroup as e:
+            for error in e.exceptions:
+                logger.warning(
+                    f"Ignoring includes of dependency group '{group}': {error}"
+                )
+            return self.get_deps_from_pep735_toml(dependency_groups[group])
+        return self.get_deps_from_dep_strings([str(r) for r in requirements])
+
     def get_deps_from_dep_strings(self, dep_strings: list[str]) -> list[PackageName]:
         """Get dependency names from PEP 508 dependency strings."""
         section_deps: list[PackageName] = []
@@ -321,6 +358,12 @@ class DependencyReader:
                 logger.debug(f"Detected PDM toml section in {deps_file}")
                 section_dep_names = self.get_deps_from_pep621_toml(
                     cast(PEP621Types, section_contents)
+                )
+            elif section.startswith("dependency-groups."):
+                logger.debug(f"Detected PEP-735 toml section in {deps_file}")
+                section_dep_names = self.get_deps_from_pep735_group(
+                    cast(PEP735Type2, contents["dependency-groups"]),
+                    section.removeprefix("dependency-groups."),
                 )
             elif section.startswith("dependency-groups"):
                 logger.debug(f"Detected PEP-735 toml section in {deps_file}")

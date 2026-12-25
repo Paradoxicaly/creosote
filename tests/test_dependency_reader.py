@@ -63,8 +63,7 @@ def test_read_toml_pep621(
         ),
         (
             ["dependency-groups.typing-test"],
-            # BUG: want coverage, mypy, pytest, types-requests, useful-types
-            ["useful-types"],
+            ["coverage", "mypy", "pytest", "types-requests", "useful-types"],
         ),
     ],
 )
@@ -87,33 +86,33 @@ def test_read_toml_pep735(
             "dev = ['a', {include-group = 'test'}]\n"
             + "test = ['b', {include-group = 'lint'}]\n"
             + "lint = ['c']\n",
-            # BUG: want (["a", "b", "c"], [])
-            (["a"], []),
+            (["a", "b", "c"], []),
             id="nested includes",
         ),
         pytest.param(
             "dev = ['a', {include-group = 'Test_Group'}]\ntest-group = ['b']\n",
-            # BUG: want (["a", "b"], [])
-            (["a"], []),
+            (["a", "b"], []),
             id="include with unnormalized name",
         ),
         pytest.param(
             "dev = ['a', {include-group = 'missing'}, {include-group = 'test'}]\n"
             + "test = ['b']\n",
-            # BUG: want (["a", "b"], [
-            #     "Ignoring include of missing dependency group 'missing' in 'dev'"
-            # ])
-            (["a"], []),
+            (
+                ["a", "b"],
+                ["Ignoring include of missing dependency group 'missing' in 'dev'"],
+            ),
             id="missing include",
         ),
         pytest.param(
             "dev = ['a', {include-group = 'test'}]\n"
             + "test = ['b', {include-group = 'dev'}]\n",
-            # BUG: want (["a"], [
-            #     "Ignoring includes of dependency group 'dev': Cyclic dependency "
-            #     "group include while resolving dev: dev -> test, test -> dev"
-            # ])
-            (["a"], []),
+            (
+                ["a"],
+                [
+                    "Ignoring includes of dependency group 'dev': Cyclic dependency "
+                    + "group include while resolving dev: dev -> test, test -> dev"
+                ],
+            ),
             id="cyclic include",
         ),
     ],
